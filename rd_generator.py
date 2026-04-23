@@ -61,7 +61,7 @@ class RDGenerator(nn.Module):
         v: torch.Tensor,
         p: GSParams,
         dt: float,
-        tol: float,
+        tol: float,  # set tol to None if you want reaching max_steps counted as converged
         max_steps: int,
         disable_progress_bar: bool = False,
     ):
@@ -72,43 +72,53 @@ class RDGenerator(nn.Module):
         u,v: [B,1,H,W]
         p: GSParams (fields can be Tensor or float)
         """
-        B = u.shape[0]
-        converged = torch.zeros(B, device=u.device, dtype=torch.bool, requires_grad=False)
-        active_idx = torch.arange(B, device=u.device, requires_grad=False)  # indices of not-yet-converged
+        if tol is not None:
+            B = u.shape[0]
+            converged = torch.zeros(B, device=u.device, dtype=torch.bool, requires_grad=False)
+            active_idx = torch.arange(B, device=u.device, requires_grad=False)  # indices of not-yet-converged
 
-        steps_taken = 0
+            steps_taken = 0
         for t in trange(max_steps,
                         desc=f"Simulating to steady state th={tol}",
-                        leave=True,
+                        leave=False,
                         disable=disable_progress_bar):
-            if active_idx.numel() == 0:
-                steps_taken = t
-                break
+            if tol is not None:
+                if active_idx.numel() == 0:
+                    steps_taken = t
+                    break
 
-            # slice active samples only
-            u_a = u.index_select(0, active_idx)
-            v_a = v.index_select(0, active_idx)
-            u_next_a, v_next_a, overflow = n_steps(u_a, v_a, p, dt, n=1)
+                overflow = False
+
+                # slice active samples only
+                u_a = u.index_select(0, active_idx)
+                v_a = v.index_select(0, active_idx)
+                u_next_a, v_next_a, _overflow = n_steps(u_a, v_a, p, dt, n=1)
+                overflow = overflow or _overflow
+
+                newly_a = RDGenerator._per_sample_converged(u_next_a, v_next_a, u_a, v_a, tol)
+                # write back updated states for active samples
+                u[active_idx] = u_next_a
+                v[active_idx] = v_next_a
+                # mark converged (global)
+                converged[active_idx] |= newly_a
+
+                # shrink active set
+                still_active_mask = ~converged[active_idx]
+                active_idx = active_idx[still_active_mask]
+
+                overflow = overflow or not torch.all(converged)
+
+            else:
+                u, v, overflow = n_steps(u, v, p, dt, n=1)
 
             if overflow:
                 steps_taken = t + 1
                 break
 
-            newly_a = RDGenerator._per_sample_converged(u_next_a, v_next_a, u_a, v_a, tol)
-            # write back updated states for active samples
-            u[active_idx] = u_next_a
-            v[active_idx] = v_next_a
-            # mark converged (global)
-            converged[active_idx] |= newly_a
-
-            # shrink active set
-            still_active_mask = ~converged[active_idx]
-            active_idx = active_idx[still_active_mask]
-
         else:
             steps_taken = t + 1
 
-        return u, v, converged, steps_taken
+        return u, v, overflow, steps_taken
 
     @staticmethod
     def simulate_constant_steps(
@@ -153,10 +163,10 @@ class RDGenerator(nn.Module):
         dev = torch.device(device)
         u = u.to(dev)
         v = v.to(dev)
-        u, v, converged, nstep = RDGenerator._simulate_until_converged(
+        u, v, overflow, nstep = RDGenerator._simulate_until_converged(
             u=u, v=v, p=params, dt=dt, tol=tol, max_steps=max_steps
         )
-        if not torch.all(converged):
+        if overflow:
             answer = input(f"Your parameters {params} led to NaN/Inf "
                            f"or physically non-meaningful values (outside [0,1])."
                            "Ignore or abort? (I/A):")
@@ -181,8 +191,7 @@ class RDGenerator(nn.Module):
         tol: float = 2e-4,
         max_steps: int = 40000,
         device: Union[str, torch.device] = "cuda",
-        return_steps_taken: bool = True,
-        disable_progress_bar: bool =True
+        return_steps_taken: bool = True
     ):
         """
         Input u,v，run with no_grad until almost converge (each sample's convergence judged independently)
@@ -194,28 +203,24 @@ class RDGenerator(nn.Module):
 
         # Phase 1: run-to-steady without graph
         p = self.params_tensor()
-        # with torch.no_grad():
-        #     u, v, converged, steps_taken = self._simulate_until_converged(
-        #         u=u, v=v, p=p, dt=dt, tol=tol, max_steps=max_steps, disable_progress_bar=True
-        #     )
-        # TODO: Truncated BPTT is temporarily disabled, using full BPTT now.
-        #  Enable it (above commented code) when necessary.
-        u, v, converged, steps_taken = self._simulate_until_converged(
-            u=u, v=v, p=p, dt=dt, tol=tol, max_steps=max_steps, disable_progress_bar=disable_progress_bar
-        )
-
-        overflow_early = not torch.all(converged)
+        with torch.no_grad():
+            u, v, overflow_early, steps_taken = self._simulate_until_converged(
+                u=u, v=v, p=p, dt=dt, tol=tol, max_steps=max_steps
+            )
+        # TODO: Truncated BPTT can be temporarily disabled to use full BPTT.
+        # u, v, converged, steps_taken = self._simulate_until_converged(
+        #     u=u, v=v, p=p, dt=dt, tol=tol, max_steps=max_steps, disable_progress_bar=disable_progress_bar
+        # )
 
         # Phase 2: truncated BPTT window with graph
-        # TODO: Truncated BPTT is temporarily disabled, using full BPTT now.
-        #  Enable it (below detach & extra steps code, and increase tol passed into here) when necessary.
-        # u = u.detach()
-        # v = v.detach()
-        # u, v, overflow_late = n_steps(u, v, p, dt, K)
+        # TODO: Truncated BPTT can be temporarily disabled by commenting the below detach & extra steps code
+        #  and decreasing tol passed into here.
+        u = u.detach()
+        v = v.detach()
+        u, v, overflow_late = n_steps(u, v, p, dt, K, disable_progress_bar=False)
 
-        overflow = overflow_early #or overflow_late
+        overflow = overflow_early or overflow_late
 
         if return_steps_taken:
             return u, v, overflow, steps_taken
         return u, v, overflow
-
