@@ -21,7 +21,9 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self, true_params=None, init_params=None, targets=None, config=None):
+    def __init__(self, true_params=None, init_params=None, targets=None, config=None, event_callback=None):
+        self.event_callback = event_callback
+        self.run_id = None
         self.set_default_hyperparams()
         if config:
             for key, value in config.items():
@@ -152,6 +154,7 @@ class Trainer:
         print("\33[31mStart training...\33[0m")
 
         for it in trange(self.train_steps+1, desc="Training iters", leave=True):
+            self.current_iteration = it
             try:
                 with torch.no_grad():
                     # These things, a batch of initial state (u, v), sampled batch (same size) of target v and their
@@ -222,6 +225,21 @@ class Trainer:
                 assert not overflow
 
                 energy, ps_mean, _, self.loss = ps_2d_loss(v_t_target, v_pred)   # [B,H,W]
+                if self.event_callback:
+                    p_now = self.gen.params_tensor()
+                    self.event_callback({
+                        "record_type": "optimization_step", "iteration": it,
+                        "attempt": 0, "trial_mode": "accepted_forward",
+                        "lr": self.opt.param_groups[0]["lr"],
+                        "Du": float(p_now.Du.detach().cpu()), "Dv": float(p_now.Dv.detach().cpu()),
+                        "F": float(p_now.F.detach().cpu()), "k": float(p_now.k.detach().cpu()),
+                        "forward_steps": steps_taken, "overflow": bool(overflow),
+                        "finite_state": bool(torch.isfinite(v_pred).all().item()),
+                        "in_range": bool((v_pred.min() >= 0).item() and (v_pred.max() <= 1).item()),
+                        "finite_spectrum": bool(torch.isfinite(energy).all().item()),
+                        "finite_loss": bool(torch.isfinite(self.loss).item()),
+                        "trial_accepted": True, "loss": float(self.loss.detach().cpu())
+                    })
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
                 print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
