@@ -18,5 +18,6 @@
   "target_tol": 0.0001,
   "checkpoint_interval": 25,
   "history_flush_interval": 10,
-  "loss_stop_threshold": null
+  "loss_stop_threshold": null,
+  "seed": 20261213
 }
