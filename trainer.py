@@ -1,6 +1,7 @@
 # trainer.py
 import os
 import copy
+import json
 from tqdm import trange
 import torch
 
@@ -20,11 +21,18 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self):
+    def __init__(self, true_params=None, init_params=None, targets=None, config=None):
         self.set_default_hyperparams()
+        if config:
+            for key, value in config.items():
+                if not hasattr(self, key):
+                    raise ValueError(f"Unknown Trainer configuration key: {key}")
+                setattr(self, key, value)
+        if true_params is not None:
+            self.true_params = true_params
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         # self.gen = RDGenerator(GSParams(Du=0.1327, Dv=0.0710, F=0.0426, k=0.0661)).to(self.device)
-        self.gen = RDGenerator().to(self.device)
+        self.gen = RDGenerator(params=init_params).to(self.device) if init_params is not None else RDGenerator().to(self.device)
         print("Initial parameters:", py_float64(self.gen.params_tensor()))
         self.loss = None
         self.opt_state0 = None
@@ -32,7 +40,7 @@ class Trainer:
         self.opt = torch.optim.SGD(self.gen.parameters(), lr=self.init_lr, momentum=0.0, weight_decay=self.weight_decay)
         self.lrs0 = [g["lr"] for g in self.opt.param_groups]
         self.lrs_trial = self.lrs0
-        self.v_targets = self.make_targets()
+        self.v_targets = targets.to(self.device) if targets is not None else self.make_targets()
     
     def set_default_hyperparams(self):
         # training hyperparams
