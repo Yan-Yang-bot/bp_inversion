@@ -15,7 +15,7 @@ from experiment_trainer import Trainer
 from tools import GSParams
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent))
+sys.path.insert(0, str(ROOT.parent.parent))
 CONFIG = json.loads((ROOT / "experiment_config.json").read_text())
 FIELDS = [
     "record_type", "run_id", "iteration", "attempt", "trial_mode", "lr",
