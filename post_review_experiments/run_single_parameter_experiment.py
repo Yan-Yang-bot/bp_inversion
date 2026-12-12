@@ -5,6 +5,7 @@ import csv
 import json
 import random
 import traceback
+import sys
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from trainer import Trainer
 from tools import GSParams
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
 CONFIG = json.loads((ROOT / "experiment_config.json").read_text())
 FIELDS = [
     "record_type", "run_id", "iteration", "attempt", "trial_mode", "lr",
