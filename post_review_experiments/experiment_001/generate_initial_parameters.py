@@ -42,7 +42,7 @@ if __name__ == "__main__":
     parser.add_argument("--set-id", type=int, required=True)
     args = parser.parse_args()
     frame = generate(args.n, args.seed + args.set_id)
-    destination = ROOT / "initial_parameters.csv"
+    destination = ROOT / f"set_{args.set_id:03d}" / "initial_parameters.csv"
     destination.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(destination, index=False)
     print(f"Saved {len(frame)} initializations to {destination}")
