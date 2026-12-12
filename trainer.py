@@ -49,6 +49,7 @@ class Trainer:
     def set_default_hyperparams(self):
         # training hyperparams
         self.train_steps = 4000
+        self.loss_stop_threshold = None
         self.alpha = 0.0
         self.grad_clip = None
         self.batch_sim = 8
@@ -271,6 +272,12 @@ class Trainer:
                         "finite_loss": bool(torch.isfinite(self.loss).item()),
                         "trial_accepted": True, "loss": float(self.loss.detach().cpu())
                     })
+
+                # Optional automatic stopping criterion for unattended runs.
+                if self.loss_stop_threshold is not None and self.loss.item() <= self.loss_stop_threshold:
+                    print(f"Stopping: loss {self.loss.item():.6g} <= threshold {self.loss_stop_threshold:.6g}")
+                    done = True
+                    break
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
                 print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
