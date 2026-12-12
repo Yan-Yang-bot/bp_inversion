@@ -1,0 +1,23 @@
+{
+  "train_steps": 4000,
+  "alpha": 0,
+  "grad_clip": null,
+  "batch_sim": 8,
+  "init_lr": 0.0001,
+  "weight_decay": 0.0005,
+  "dt": 1,
+  "unroll_K": 1000,
+  "tol": 0.00005,
+  "max_steps": 40000,
+  "max_tries": 4,
+  "shrink": 0.1,
+  "jump": 1.2,
+  "B_targets": 512,
+  "H": 128,
+  "W": 128,
+  "target_tol": 0.0001,
+  "checkpoint_interval": 25,
+  "history_flush_interval": 10,
+  "loss_stop_threshold": null,
+  "seed": 20261213
+}
