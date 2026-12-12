@@ -5,7 +5,7 @@ from tqdm import trange
 import torch
 
 from tools import GSParams, init_state_batch, debug_freq, py_float64
-from power_spectrum_2d import ps_2d_loss
+from power_spectrum_2d import ps_2d_loss, ps_2d_plus_ave_loss, VGGGramLoss
 from rd_generator import RDGenerator
 
 
@@ -23,8 +23,8 @@ class Trainer:
     def __init__(self):
         self.set_default_hyperparams()
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        # self.gen = RDGenerator(GSParams(Du=0.1327, Dv=0.0710, F=0.0426, k=0.0661)).to(self.device)
-        self.gen = RDGenerator().to(self.device)
+        self.gen = RDGenerator(GSParams(Du=0.16, Dv=0.08, F=0.050, k=0.060)).to(self.device)
+        # self.gen = RDGenerator().to(self.device)
         print("Initial parameters:", py_float64(self.gen.params_tensor()))
         self.loss = None
         self.opt_state0 = None
@@ -33,22 +33,23 @@ class Trainer:
         self.lrs0 = [g["lr"] for g in self.opt.param_groups]
         self.lrs_trial = self.lrs0
         self.v_targets = self.make_targets()
+        # self.vgg_loss = VGGGramLoss(self.device)
     
     def set_default_hyperparams(self):
         # training hyperparams
         self.train_steps = 4000
-        self.alpha = 0.0
+        self.alpha = 0.2
         self.grad_clip = None
         self.batch_sim = 8
         self.init_lr = 1e-4
         self.weight_decay = 5e-4
         # simulation hyperparams
         self.dt = 1.0
-        self.unroll_K = 1000
-        self.tol = 5e-5# float('inf') #1e-3
-        self.max_steps = 40000
+        self.unroll_K = 12000
+        self.tol = None#5e-5# float('inf') #1e-3
+        self.max_steps = 8000
         # adaptive-lr hyperparams
-        self.max_tries = 4
+        self.max_tries = 8
         self.shrink = 0.1
         self.jump = 1.2
         # target generation hyperparams
@@ -108,7 +109,7 @@ class Trainer:
             self.opt.step()
             print("\033[36mParameters updated:")
             p = self.gen.params_tensor()
-            print(p, "\033[0m")
+            print(p, "\033[0m\n")
 
             with torch.no_grad():
                 u_tmp, v_tmp = u_t.clone(), v_t.clone()
@@ -124,13 +125,14 @@ class Trainer:
                 del u_tmp, v_tmp
                 torch.cuda.empty_cache()
                 _, _, ps_t_pred, loss_check = ps_2d_loss(v_t_target, v_t_pred)
+                # loss_check = self.vgg_loss(v_t_pred, v_t_target)
 
             ok = not overflow and torch.isfinite(v_t_pred).all().item() and v_t_pred.min() >= 0 \
-                 and v_t_pred.max() <= 1 and \
-                 torch.isfinite(ps_t_pred).all().item() and \
-                 torch.isfinite(loss_check).item()
-            print(f"Trial forward done. Real forward will take {t_steps_taken} (maximum {self.max_steps}) "
-                  f"steps without grad + {self.unroll_K} steps with grad to converge.")
+                and v_t_pred.max() <= 1 and \
+                torch.isfinite(loss_check).item() and \
+                loss_check < 44.00
+            # torch.isfinite(ps_t_pred).all().item() and
+            print("Trial forward done.")
             print("All finite and in [0,1]?", ok)
             if ok:
                 return True
@@ -140,6 +142,7 @@ class Trainer:
                 self.lrs_trial = [g["lr"] for g in self.opt.param_groups]
                 print("After scale, next round lr:", self.lrs_trial, "\n")
                 return False
+        # End `def step_and_trial(idx, shrink=True)`
 
         print("\33[31mStart training...\33[0m")
 
@@ -167,7 +170,7 @@ class Trainer:
                         '''
                         Information Output Block
                         '''
-                        print(f"[it={it}] \033[36mGrads (last iteration's forward & backprop both done)\033[0m",
+                        print(f"\n[it={it}] \033[36mGrads (last iteration's forward & backprop both done)\033[0m",
                               f"grad log_Du: {self.gen.log_Du.grad.abs().mean().item():.4e}",
                               f"grad log_Dv: {self.gen.log_Dv.grad.abs().mean().item():.4e}",
                               f"grad raw_F : {self.gen.raw_F.grad.abs().mean().item():.4e}",
@@ -214,28 +217,31 @@ class Trainer:
                 assert not overflow
 
                 energy, ps_mean, _, self.loss = ps_2d_loss(v_t_target, v_pred)   # [B,H,W]
+                # self.loss = self.vgg_loss(v_pred, v_t_target)
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
-                print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
+                # print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
+
+                with torch.no_grad():
+                    p = self.gen.params_tensor()
+                    print(
+                        f"[it={it} (middle)] loss={self.loss.item():.6f} after forward, "
+                        f"\033[36mparams before backward/update:", p, "\033[0m\n\n"
+                        # loss_total={self.loss_total.item():.6f}",
+                    )
 
                 if debug_freq(it, print_more=1):
                     '''
                     Information Output Block
                     '''
                     pred_std = v_pred.std(dim=(-2, -1))
-                    print(f"\033[32mPrediction v's std: min {pred_std.min().item():.04e}, median {pred_std.median().item():.04e}, max {pred_std.max().item():.04e}")
-                    print(f"Power spectrum mean: {energy.item():.4e} (with log: {ps_mean:.4e})\033[0m\n")
+                    print(f"\033[32mPrediction v's std: min {pred_std.min().item():.04e}, median {pred_std.median().item():.04e}, max {pred_std.max().item():.04e}\033[0m")
+                    print(f"\033[32mPower spectrum mean: {energy.item():.4e} (with log: {ps_mean:.4e})\033[0m\n")
 
                     g_v = torch.autograd.grad(self.loss, v_pred, retain_graph=True, allow_unused=True)[0]
                     print("dL/dv_pred:", "None\n" if g_v is None else f"(min: {g_v.abs().mean().item():.4e}, max: {g_v.abs().max().item():.4e})\n")
 
-                    with torch.no_grad():
-                        p = self.gen.params_tensor()
-                        print(
-                            f"[it={it} (end)] loss={self.loss.item():.6f} after forward, "
-                            f"\033[36mparams before backward/update:", p, "\033[0m\n\n"
-                            # loss_total={self.loss_total.item():.6f}",
-                        )
+                    print(f"[end it={it}]")
 
             except KeyboardInterrupt:
                 done = False

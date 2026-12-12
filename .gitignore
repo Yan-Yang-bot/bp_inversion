@@ -5,4 +5,6 @@ bp2renderer
 private_data_for_docs
 *.pt
 *.txt
+*.png
+*.jsonl
 
