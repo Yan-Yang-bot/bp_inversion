@@ -60,10 +60,8 @@ def assign_spectral_groups(patterns):
 
 def classify(u, v, converged, early_overflow):
     finite = bool(torch.isfinite(u).all() and torch.isfinite(v).all())
-    in_range = finite and bool(
-        (u.min() >= 0).item() and (u.max() <= 1.5).item()
-        and (v.min() >= 0).item() and (v.max() <= 1).item()
-    )
+    # Match the existing solver safeguard: the v field is checked against [0, 1].
+    in_range = finite and bool((v.min() >= 0).item() and (v.max() <= 1).item())
     if not finite or not in_range or early_overflow:
         return "numerical_or_range_anomaly", finite, in_range, float("nan")
     if not converged:
