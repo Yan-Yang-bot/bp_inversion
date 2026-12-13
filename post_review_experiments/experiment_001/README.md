@@ -16,7 +16,7 @@ The initial screening bounds are:
 - F: [0.005, 0.095]
 - k: [0.005, 0.095]
 
-The diffusion bounds keep the explicit two-dimensional diffusion coefficients within the empirical CFL range discussed in the paper; F and k remain inside the parameterization range (0, 0.1) used by `RDGenerator`. Du and Dv are sampled log-uniformly and F and k uniformly, using a seeded Latin-hypercube design. These bounds define the screening domain, not a claim that all points produce patterns.
+The diffusion bounds keep the explicit two-dimensional diffusion coefficients within the empirical CFL range discussed in the paper; F and k remain inside the parameterization range (0, 0.1) used by `RDGenerator`. Du and Dv are sampled log-uniformly and F and k uniformly, using a deterministic midpoint Latin-hypercube design. The same initial-condition seeds are reused across parameter groups, so each sample index starts from the same random initial condition in every group. These bounds define the screening domain, not a claim that all points produce patterns.
 
 Run a small screening batch, for example:
 
