@@ -58,13 +58,13 @@ def assign_spectral_groups(patterns):
     return labels
 
 
-def classify(u, v, converged):
+def classify(u, v, converged, early_overflow):
     finite = bool(torch.isfinite(u).all() and torch.isfinite(v).all())
     in_range = finite and bool(
         (u.min() >= 0).item() and (u.max() <= 1.5).item()
         and (v.min() >= 0).item() and (v.max() <= 1).item()
     )
-    if not finite or not in_range:
+    if not finite or not in_range or early_overflow:
         return "numerical_or_range_anomaly", finite, in_range, float("nan")
     if not converged:
         return "not_converged", finite, in_range, float(v.std().item())
@@ -89,7 +89,7 @@ def run(args):
         structured_indices = []
 
         for sample_id in range(1, args.n_initial_conditions + 1):
-            seed = args.seed + set_id * 100000 + sample_id
+            seed = args.seed + sample_id
             random.seed(seed)
             np.random.seed(seed)
             torch.manual_seed(seed)
@@ -100,14 +100,15 @@ def run(args):
             )
             converged_flag = bool(converged[0].item())
             u_final, v_final = u[0, 0].detach().cpu(), v[0, 0].detach().cpu()
+            early_overflow = (not converged_flag) and (int(steps) < args.max_steps)
             outcome, finite, in_range, spatial_std = classify(
-                u_final, v_final, converged_flag
+                u_final, v_final, converged_flag, early_overflow
             )
             records.append({
                 "set_id": set_id, "sample_id": sample_id, "seed": seed,
                 "Du": params.Du, "Dv": params.Dv, "F": params.F, "k": params.k,
                 "outcome": outcome, "converged": converged_flag,
-                "steps": int(steps), "finite": finite, "in_range": in_range,
+                "early_overflow": early_overflow, "steps": int(steps), "finite": finite, "in_range": in_range,
                 "u_std": float(u_final.std().item()) if finite else float("nan"),
                 "v_std": spatial_std,
                 "u_min": float(u_final.min().item()) if finite else float("nan"),
