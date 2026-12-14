@@ -24,7 +24,7 @@ class Trainer:
         self.set_default_hyperparams()
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         # self.gen = RDGenerator(GSParams(Du=0.1327, Dv=0.0710, F=0.0426, k=0.0661)).to(self.device)
-        self.gen = RDGenerator().to(self.device)
+        self.gen = (RDGenerator(params=init_params) if init_params is not None else RDGenerator()).to(self.device)
         print("Initial parameters:", py_float64(self.gen.params_tensor()))
         self.loss = None
         self.opt_state0 = None
@@ -32,11 +32,12 @@ class Trainer:
         self.opt = torch.optim.SGD(self.gen.parameters(), lr=self.init_lr, momentum=0.0, weight_decay=self.weight_decay)
         self.lrs0 = [g["lr"] for g in self.opt.param_groups]
         self.lrs_trial = self.lrs0
-        self.v_targets = self.make_targets()
+        self.v_targets = targets.to(self.device) if targets is not None else self.make_targets()
     
     def set_default_hyperparams(self):
         # training hyperparams
         self.train_steps = 4000
+        self.loss_stop_threshold = None
         self.alpha = 0.0
         self.grad_clip = None
         self.batch_sim = 8
@@ -144,6 +145,7 @@ class Trainer:
         print("\33[31mStart training...\33[0m")
 
         for it in trange(self.train_steps+1, desc="Training iters", leave=True):
+            self.current_iteration = it
             try:
                 with torch.no_grad():
                     # These things, a batch of initial state (u, v), sampled batch (same size) of target v and their
@@ -214,6 +216,25 @@ class Trainer:
                 assert not overflow
 
                 energy, ps_mean, _, self.loss = ps_2d_loss(v_t_target, v_pred)   # [B,H,W]
+                if self.event_callback:
+                    p_now = self.gen.params_tensor()
+                    self.event_callback({
+                        "record_type": "optimization_step", "iteration": it,
+                        "attempt": 0, "trial_mode": "accepted_forward",
+                        "lr": self.opt.param_groups[0]["lr"],
+                        "Du": float(p_now.Du.detach().cpu()), "Dv": float(p_now.Dv.detach().cpu()),
+                        "F": float(p_now.F.detach().cpu()), "k": float(p_now.k.detach().cpu()),
+                        "forward_steps": steps_taken, "overflow": bool(overflow),
+                        "finite_state": bool(torch.isfinite(v_pred).all().item()),
+                        "in_range": bool((v_pred.min() >= 0).item() and (v_pred.max() <= 1).item()),
+                        "finite_spectrum": bool(torch.isfinite(energy).all().item()),
+                        "finite_loss": bool(torch.isfinite(self.loss).item()),
+                        "trial_accepted": True, "loss": float(self.loss.detach().cpu())
+                    })
+                if self.loss_stop_threshold is not None and self.loss.item() <= self.loss_stop_threshold:
+                    print(f"Stopping: loss {self.loss.item():.6g} <= threshold {self.loss_stop_threshold:.6g}")
+                    done = True
+                    break
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
                 print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
