@@ -3,7 +3,7 @@
 ## Stage A — Ground-truth parameter screening
 - Screen 15 candidate parameter groups plus the original group in the four-dimensional parameter space.
 - Generate 512 targets per group with Task 1 of the existing `pattern_gen_outside_training.py`.
-- Save only the target tensor as `set_NNN/targets.pt`. Per-sample convergence status is recorded in `set_NNN/stage_a_screening.csv`; aggregate counts and pattern classifications are recorded in `stage_a_summary.csv`.
+- Save only the target tensor as `set_NNN/targets.pt`. Per-sample convergence status is recorded separately in `set_NNN/stage_a_screening.csv`; aggregate counts and pattern classifications are recorded in `stage_a_summary.csv`. Convergence means the maximum one-step change in the state is below the simulation tolerance; samples that do not meet this criterion within the step limit may still be transient and should be flagged before using them as steady-state targets.
 - Retain uniform steady states. Identify structured patterns, within-group pattern diversity, samples that have not converged, and numerical/range anomalies.
 
 Run: `python run_stage_a_screening.py`
