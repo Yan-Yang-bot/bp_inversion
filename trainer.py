@@ -45,7 +45,7 @@ class Trainer:
         self.opt = torch.optim.SGD(self.gen.parameters(), lr=self.init_lr, momentum=0.0, weight_decay=self.weight_decay)
         self.lrs0 = [g["lr"] for g in self.opt.param_groups]
         self.lrs_trial = self.lrs0
-        self.v_targets = targets.to(self.device) if targets is not None else self.make_targets()
+        self.v_targets = self.make_targets(targets)
     
     def set_default_hyperparams(self):
         # training hyperparams
@@ -73,7 +73,11 @@ class Trainer:
         self.target_tol = 1e-4
         self.true_params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
-    def make_targets(self):
+    def make_targets(self, targets=None):
+        if targets is not None:
+            print("Using supplied target patterns.")
+            return targets.to(self.device)
+
         param_tag = (
             f"Du{self.true_params.Du}_"
             f"Dv{self.true_params.Dv}_"
