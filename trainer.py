@@ -31,10 +31,6 @@ class Trainer:
                 setattr(self, key, value)
         if true_params is not None:
             self.true_params = true_params
-        if getattr(self, "seed", None) is not None:
-            torch.manual_seed(self.seed)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(self.seed)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         # Keep the original no-argument Trainer behavior unchanged.
         self.gen = (RDGenerator(params=init_params) if init_params is not None else RDGenerator()).to(self.device)
@@ -51,7 +47,6 @@ class Trainer:
         # training hyperparams
         self.train_steps = 4000
         self.loss_stop_threshold = None
-        self.seed = None
         self.alpha = 0.0
         self.grad_clip = None
         self.batch_sim = 8
