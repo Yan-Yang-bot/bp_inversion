@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import sys
 import copy
 import argparse
+import csv
 from pathlib import Path
 
 
@@ -42,22 +43,12 @@ if task_id not in (1, 2, 3, 4, 5):
 task1_args = None
 if task_id == 1:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--Du", type=float, default=None)
-    parser.add_argument("--Dv", type=float, default=None)
-    parser.add_argument("--F", type=float, default=None)
-    parser.add_argument("--k", type=float, default=None)
-    parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--height", type=int, default=128)
-    parser.add_argument("--width", type=int, default=128)
-    parser.add_argument("--dt", type=float, default=1.0)
-    parser.add_argument("--tol", type=float, default=1e-8)
-    parser.add_argument("--max-steps", type=int, default=50000)
-    parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--save-targets", action="store_true")
-    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--Du", type=float, required=True)
+    parser.add_argument("--Dv", type=float, required=True)
+    parser.add_argument("--F", type=float, required=True)
+    parser.add_argument("--k", type=float, required=True)
+    parser.add_argument("--save-targets", type=Path, required=True)
     task1_args = parser.parse_args(sys.argv[2:])
-    if task1_args.save_targets and task1_args.output is None:
-        parser.error("--output is required when --save-targets is specified")
 
 if task_id == 3:
     target_pt_path = sys.argv[2]
@@ -94,41 +85,22 @@ if __name__ == "__main__":
     # params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
     print('Generating initial batch...')
-    u, v = init_state_batch(B=4, H=128, W=128, device=device)
     if task == 'generate targets':
-        if task1_args.seed is not None:
-            torch.manual_seed(task1_args.seed)
-            np.random.seed(task1_args.seed)
-        u, v = init_state_batch(B=task1_args.batch_size, H=task1_args.height,
-                                W=task1_args.width, device=device)
-        if all(value is not None for value in (task1_args.Du, task1_args.Dv, task1_args.F, task1_args.k)):
-            target_params = GSParams(Du=task1_args.Du, Dv=task1_args.Dv,
-                                     F=task1_args.F, k=task1_args.k)
-        elif any(value is not None for value in (task1_args.Du, task1_args.Dv, task1_args.F, task1_args.k)):
-            raise ValueError("Specify all four parameters: --Du --Dv --F --k")
-        else:
-            target_params = params[3]
-        if task1_args.save_targets:
-            v_batch, converged, nstep = RDGenerator.generate_gray_scott_target_batch(
-                u, v, dt=task1_args.dt, params=target_params, device=device,
-                tol=task1_args.tol, max_steps=task1_args.max_steps, return_status=True
-            )
-            task1_args.output.parent.mkdir(parents=True, exist_ok=True)
-            torch.save({
-                "targets": v_batch.detach().cpu(),
-                "converged": converged.detach().cpu(),
-                "steps": nstep,
-                "parameters": {"Du": target_params.Du, "Dv": target_params.Dv,
-                               "F": target_params.F, "k": target_params.k},
-                "seed": task1_args.seed,
-            }, task1_args.output)
-            print(f"Saved {len(v_batch)} targets and convergence metadata to {task1_args.output}")
-        else:
-            # Preserve the original interactive behavior when saving is not requested.
-            v_batch = RDGenerator.generate_gray_scott_target_batch(
-                u, v, dt=task1_args.dt, params=target_params, device=device,
-                tol=task1_args.tol, max_steps=task1_args.max_steps
-            )
+        u, v = init_state_batch(B=512, H=128, W=128, device=device)
+        target_params = GSParams(Du=task1_args.Du, Dv=task1_args.Dv,
+                                 F=task1_args.F, k=task1_args.k)
+        v_batch, converged, nstep = RDGenerator.generate_gray_scott_target_batch(
+            u, v, params=target_params, device=device, return_status=True
+        )
+        output_path = task1_args.save_targets
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(v_batch.detach().cpu(), output_path)
+        status_path = output_path.with_name("stage_a_screening.csv")
+        with status_path.open("w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["sample_id", "converged"])
+            writer.writerows((i + 1, bool(value)) for i, value in enumerate(converged.cpu().tolist()))
+        print(f"Saved {len(v_batch)} targets to {output_path}; {int(converged.sum())}/{len(converged)} converged.")
     elif task == 'test training forward':
         gen = RDGenerator()
         v_batch, overflow = gen.simulate_to_steady_trunc_bptt(u, v, device=device)[1:3]
