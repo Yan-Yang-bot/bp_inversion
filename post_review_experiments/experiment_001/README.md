@@ -1,16 +1,23 @@
-# Experiment 001：Gray–Scott
+# Experiment 001: Gray–Scott
 
-采用两阶段实验设计。
+A two-stage experimental design.
 
-**阶段 A：参数空间探索**
-- 四维参数空间中选取 15 组候选参数，加原始参数组，共 16 组。
-- 每组使用相同的初始条件生成机制，观察最终动力学状态。
-- 统计均匀稳态、结构化图案、组内图案差异、未达到稳态及数值异常；不淘汰 uniform 结果。
-- 调用仓库根目录 `pattern_gen_outside_training.py` 的 Task 1 生成并保存 targets，再读取结果分析。
+## Stage A — Ground-truth parameter-space screening
 
-运行：`python run_stage_a_screening.py`
+- Screen 15 candidate parameter groups in the four-dimensional parameter space, plus the original parameter group (16 groups total).
+- Use the same initial-condition generation mechanism for every group.
+- Record uniform steady states, spatially structured patterns, within-group pattern diversity, cases that do not reach steady state, and numerical anomalies. Uniform outcomes are retained.
+- Generate and save targets by invoking Task 1 of the existing `pattern_gen_outside_training.py`; analyze the saved outputs afterward.
 
-**阶段 B：Inverse optimization**
-- 从阶段 A 选择代表性参数组。
-- 每组生成 512 个 targets，使用 100 组 initial parameter values。
-- 各组采用相同训练配置，记录优化轨迹及异常。
+Run:
+
+```bash
+python run_stage_a_screening.py
+```
+
+## Stage B — Inverse optimization
+
+- Select representative parameter groups based on Stage A.
+- Generate 512 targets and use 100 initial parameter values for each selected group.
+- Keep the training configuration identical across groups.
+- Record optimization trajectories and anomalies.
