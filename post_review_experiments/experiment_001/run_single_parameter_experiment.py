@@ -1,4 +1,4 @@
-"""Run all initial-parameter starts for one Gray-Scott ground-truth Set."""
+"""Run the 100 initial-parameter training runs for one ground-truth Set."""
 from pathlib import Path
 import argparse
 import csv
@@ -16,6 +16,7 @@ REPO_ROOT = ROOT.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from trainer import Trainer
 from tools import GSParams
+
 CONFIG = json.loads((ROOT / "experiment_config.json").read_text())
 FIELDS = [
     "record_type", "run_id", "iteration", "attempt", "trial_mode", "lr",
@@ -23,6 +24,7 @@ FIELDS = [
     "in_range", "finite_spectrum", "finite_loss", "trial_accepted", "loss",
     "event", "detail",
 ]
+
 
 def append_record(path, row):
     exists = path.exists()
@@ -33,48 +35,53 @@ def append_record(path, row):
         writer.writerow({key: row.get(key) for key in FIELDS})
         stream.flush()
 
-def run_set(set_id, resume=True):
+
+def run_set(set_id, gt_params, resume=True):
     set_dir = ROOT / f"set_{set_id:03d}"
-    set_dir.mkdir(parents=True, exist_ok=True)
-    sets = pd.read_csv(ROOT / "parameter_sets.csv").set_index("set_id")
-    gt = sets.loc[set_id]
     inits_path = set_dir / "initial_parameters.csv"
     if not inits_path.exists():
         raise FileNotFoundError(f"Generate initial parameters first: {inits_path}")
     initializations = pd.read_csv(inits_path)
+
+    target_path = set_dir / "targets.pt"
+    if not target_path.exists():
+        raise FileNotFoundError(
+            f"Stage A targets not found: {target_path}. Run run_stage_a_screening.py first."
+        )
+    targets = torch.load(target_path, map_location="cpu")
+
     history = set_dir / "optimization_history.csv"
     completed = set()
     if resume and history.exists():
         old = pd.read_csv(history)
         if "record_type" in old and "run_id" in old:
             completed = set(old.loc[old.record_type == "run_end", "run_id"].dropna().astype(int))
-    target_path = set_dir / "targets.pt"
-    if not target_path.exists():
-        raise FileNotFoundError(
-            f"Stage A targets not found: {target_path}. Run run_stage_a_screening.py first."
-        )
-    target_data = torch.load(target_path, map_location="cpu")
-    targets = target_data["targets"] if isinstance(target_data, dict) else target_data
 
     for row in initializations.itertuples(index=False):
         run_id = int(row.init_id)
         if run_id in completed:
             continue
         seed = int(CONFIG.get("seed", 20261213)) + set_id * 100000 + run_id
-        random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
+
         init_params = GSParams(Du=float(row.Du), Dv=float(row.Dv),
                                F=float(row.F), k=float(row.k))
+
         def record(event):
             event.update({"run_id": run_id})
             append_record(history, event)
+
         append_record(history, {
-            "record_type": "run_start", "run_id": run_id,
-            "event": "started",
-            "detail": json.dumps({"ground_truth": true_params.__dict__,
-                                  "initial_parameters": init_params.__dict__,
-                                  "seed": seed})
+            "record_type": "run_start", "run_id": run_id, "event": "started",
+            "detail": json.dumps({
+                "ground_truth": gt_params.__dict__,
+                "initial_parameters": init_params.__dict__,
+                "seed": seed,
+            }),
         })
         try:
             trainer = Trainer(init_params=init_params, targets=targets,
@@ -85,21 +92,24 @@ def run_set(set_id, resume=True):
                 "record_type": "run_end", "run_id": run_id,
                 "Du": float(p.Du.detach().cpu()), "Dv": float(p.Dv.detach().cpu()),
                 "F": float(p.F.detach().cpu()), "k": float(p.k.detach().cpu()),
-                "event": "completed"
+                "event": "completed",
             })
         except KeyboardInterrupt:
             append_record(history, {"record_type": "run_end", "run_id": run_id,
                                     "event": "interrupted"})
             raise
-        except Exception as exc:
+        except Exception:
             append_record(history, {"record_type": "run_end", "run_id": run_id,
-                                    "event": "exception",
-                                    "detail": traceback.format_exc()})
-            print(f"Run {run_id} failed: {exc}")
-
+                                    "event": "exception", "detail": traceback.format_exc()})
+            print(f"Run {run_id} failed.")
+            
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--set-id", type=int, required=True)
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args()
-    run_set(args.set_id, resume=not args.no_resume)
+    parameter_sets = pd.read_csv(ROOT / "gt_param_sets.csv").set_index("set_id")
+    row = parameter_sets.loc[args.set_id]
+    gt_params = GSParams(Du=float(row.Du), Dv=float(row.Dv),
+                         F=float(row.F), k=float(row.k))
+    run_set(args.set_id, gt_params, resume=not args.no_resume)
