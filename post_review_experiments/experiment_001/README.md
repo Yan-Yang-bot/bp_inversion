@@ -1,23 +1,20 @@
 # Experiment 001: Gray–Scott
 
-A two-stage experimental design.
+## Stage A — Ground-truth parameter screening
+- Screen 15 candidate parameter groups plus the original group in the four-dimensional parameter space.
+- Generate 512 targets per group with Task 1 of the existing `pattern_gen_outside_training.py`.
+- Save only the target tensor as `set_NNN/targets.pt`. Per-sample convergence status is recorded in `set_NNN/stage_a_screening.csv`; aggregate counts and pattern classifications are recorded in `stage_a_summary.csv`.
+- Retain uniform steady states. Identify structured patterns, within-group pattern diversity, samples that have not converged, and numerical/range anomalies.
 
-## Stage A — Ground-truth parameter-space screening
-
-- Screen 15 candidate parameter groups in the four-dimensional parameter space, plus the original parameter group (16 groups total).
-- Use the same initial-condition generation mechanism for every group.
-- Record uniform steady states, spatially structured patterns, within-group pattern diversity, cases that do not reach steady state, and numerical anomalies. Uniform outcomes are retained.
-- Generate 512 targets per group with Task 1 of the existing `pattern_gen_outside_training.py`, saving them as `set_NNN/targets.pt`; analyze the saved outputs afterward.
-
-Run:
-
-```bash
-python run_stage_a_screening.py
-```
+Run: `python run_stage_a_screening.py`
 
 ## Stage B — Inverse optimization
+- Select representative ground-truth Sets based on Stage A.
+- For each selected Set, use its 512 saved targets to train from 100 different initial parameter values, with the same training configuration.
+- Analyze parameter recovery across the 100 runs: compare learned parameters with ground truth, quantify recovery errors and convergence/failure rates, and examine optimization trajectories to characterize initialization sensitivity and optimization difficulties. The history file is the data for this analysis, not the final result.
 
-- Select representative parameter groups based on Stage A.
-- Reuse each selected group's `targets.pt` and run 100 initial parameter values.
-- Keep the training configuration identical across groups.
-- Record optimization trajectories and anomalies.
+Generate initial values: `python generate_initial_parameters.py --set-id 1`
+
+Run selected Sets: `python run_parameter_sweep.py --set-ids 1 16`
+
+Run one Set independently: `python run_single_parameter_experiment.py --set-id 1`
