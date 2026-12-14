@@ -20,10 +20,19 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self):
+    def __init__(self, true_params=None, init_params=None, targets=None, config=None, event_callback=None):
+        self.event_callback = event_callback
+        self.current_iteration = 0
         self.set_default_hyperparams()
+        if config:
+            for key, value in config.items():
+                if not hasattr(self, key):
+                    raise ValueError(f"Unknown Trainer configuration key: {key}")
+                setattr(self, key, value)
+        if true_params is not None:
+            self.true_params = true_params
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        # self.gen = RDGenerator(GSParams(Du=0.1327, Dv=0.0710, F=0.0426, k=0.0661)).to(self.device)
+        # Keep the original no-argument Trainer behavior unchanged.
         self.gen = (RDGenerator(params=init_params) if init_params is not None else RDGenerator()).to(self.device)
         print("Initial parameters:", py_float64(self.gen.params_tensor()))
         self.loss = None
