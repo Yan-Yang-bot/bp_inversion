@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
 SIMULATOR = REPO_ROOT / "pattern_gen_outside_training.py"
-PARAMETER_CSV = ROOT / "parameter_sets.csv"
+PARAMETER_CSV = ROOT / "gt_param_sets.csv"
 UNIFORM_STD_TOL = 1e-7
 SPECTRAL_SIMILARITY_TOL = 0.98
 
@@ -45,8 +45,9 @@ def assign_spectral_groups(patterns):
 def analyze_set(set_id, params, result_path):
     saved = torch.load(result_path, map_location="cpu")
     targets = saved["targets"].squeeze(1)
-    converged = saved["converged"].bool().flatten()
-    steps = saved["steps"]
+    status_path = result_path.with_name("stage_a_screening.csv")
+    with status_path.open(newline="") as f:
+        converged = torch.tensor([row["converged"].lower() == "true" for row in csv.DictReader(f)])
     records, structured_indices = [], []
 
     for i, pattern in enumerate(targets):
@@ -65,7 +66,7 @@ def analyze_set(set_id, params, result_path):
         records.append({
             "set_id": set_id, "sample_id": i + 1, **params,
             "outcome": outcome, "converged": bool(converged[i]),
-            "steps": steps, "finite": finite, "in_range": in_range,
+            "finite": finite, "in_range": in_range,
             "v_std": spatial_std,
             "v_min": float(pattern.min()) if finite else float("nan"),
             "v_max": float(pattern.max()) if finite else float("nan"),
@@ -125,11 +126,7 @@ def run(args):
             sys.executable, str(SIMULATOR), "1",
             "--Du", str(params["Du"]), "--Dv", str(params["Dv"]),
             "--F", str(params["F"]), "--k", str(params["k"]),
-            "--batch-size", str(args.n_initial_conditions),
-            "--height", str(args.height), "--width", str(args.width),
-            "--dt", str(args.dt), "--tol", str(args.tol),
-            "--max-steps", str(args.max_steps), "--seed", str(args.seed),
-            "--save-targets", "--output", str(result_path),
+            "--save-targets", str(result_path),
         ]
         subprocess.run(command, cwd=REPO_ROOT, check=True)
         summary = analyze_set(set_id, params, result_path)
@@ -145,11 +142,4 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--n-initial-conditions", type=int, default=512)
-    parser.add_argument("--height", type=int, default=128)
-    parser.add_argument("--width", type=int, default=128)
-    parser.add_argument("--dt", type=float, default=1.0)
-    parser.add_argument("--tol", type=float, default=1e-8)
-    parser.add_argument("--max-steps", type=int, default=50000)
-    parser.add_argument("--seed", type=int, default=20261213)
-    run(parser.parse_args())
+    run(argparse.Namespace())
