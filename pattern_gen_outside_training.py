@@ -94,6 +94,7 @@ if __name__ == "__main__":
     # params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
     print('Generating initial batch...')
+    u, v = init_state_batch(B=4, H=128, W=128, device=device)
     if task == 'generate targets':
         if task1_args.seed is not None:
             torch.manual_seed(task1_args.seed)
@@ -122,8 +123,6 @@ if __name__ == "__main__":
                 "seed": task1_args.seed,
             }, task1_args.output)
             print(f"Saved {len(v_batch)} targets and convergence metadata to {task1_args.output}")
-    else:
-        u, v = init_state_batch(B=4, H=128, W=128, device=device)
     elif task == 'test training forward':
         gen = RDGenerator()
         v_batch, overflow = gen.simulate_to_steady_trunc_bptt(u, v, device=device)[1:3]
