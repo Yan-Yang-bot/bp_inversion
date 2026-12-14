@@ -90,7 +90,7 @@ if __name__ == "__main__":
         target_params = GSParams(Du=task1_args.Du, Dv=task1_args.Dv,
                                  F=task1_args.F, k=task1_args.k)
         v_batch, converged, nstep = RDGenerator.generate_gray_scott_target_batch(
-            u, v, params=target_params, device=device, return_status=True
+            u, v, params=target_params, device=device, tol=1e-8, max_steps=50000, return_status=True
         )
         output_path = task1_args.save_targets
         output_path.parent.mkdir(parents=True, exist_ok=True)
