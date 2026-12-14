@@ -53,7 +53,8 @@ def run_set(set_id, resume=True):
         raise FileNotFoundError(
             f"Stage A targets not found: {target_path}. Run run_stage_a_screening.py first."
         )
-    targets = torch.load(target_path, map_location="cpu")
+    target_data = torch.load(target_path, map_location="cpu")
+    targets = target_data["targets"] if isinstance(target_data, dict) else target_data
 
     for row in initializations.itertuples(index=False):
         run_id = int(row.init_id)
