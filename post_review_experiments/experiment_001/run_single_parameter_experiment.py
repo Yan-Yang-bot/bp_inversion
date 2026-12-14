@@ -3,11 +3,9 @@ from pathlib import Path
 import argparse
 import csv
 import json
-import random
 import traceback
 import sys
 
-import numpy as np
 import pandas as pd
 import torch
 
@@ -61,13 +59,6 @@ def run_set(set_id, gt_params, resume=True):
         run_id = int(row.init_id)
         if run_id in completed:
             continue
-        seed = int(CONFIG.get("seed", 20261213)) + set_id * 100000 + run_id
-        random.seed(seed)
-        np.random.seed(seed)
-        torch.manual_seed(seed)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
-
         init_params = GSParams(Du=float(row.Du), Dv=float(row.Dv),
                                F=float(row.F), k=float(row.k))
 
@@ -80,7 +71,6 @@ def run_set(set_id, gt_params, resume=True):
             "detail": json.dumps({
                 "ground_truth": gt_params.__dict__,
                 "initial_parameters": init_params.__dict__,
-                "seed": seed,
             }),
         })
         try:
