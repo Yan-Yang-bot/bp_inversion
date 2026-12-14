@@ -44,7 +44,7 @@ def assign_spectral_groups(patterns):
 
 def analyze_set(set_id, params, result_path):
     saved = torch.load(result_path, map_location="cpu")
-    targets = saved["targets"].squeeze(1)
+    targets = saved.squeeze(1)
     status_path = result_path.with_name("stage_a_screening.csv")
     with status_path.open(newline="") as f:
         converged = torch.tensor([row["converged"].lower() == "true" for row in csv.DictReader(f)])
