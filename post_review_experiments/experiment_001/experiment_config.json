@@ -16,6 +16,5 @@
   "H": 128,
   "W": 128,
   "target_tol": 0.0001,
-  "loss_stop_threshold": null,
-  "seed": 20261213
+  "loss_stop_threshold": null
 }
