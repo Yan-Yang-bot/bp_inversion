@@ -49,14 +49,11 @@ def run_set(set_id, resume=True):
         if "record_type" in old and "run_id" in old:
             completed = set(old.loc[old.record_type == "run_end", "run_id"].dropna().astype(int))
     target_path = set_dir / "targets.pt"
-    true_params = GSParams(Du=float(gt.Du), Dv=float(gt.Dv), F=float(gt.F), k=float(gt.k))
-    # Generate the shared target batch once; never regenerate it on resume.
-    if target_path.exists():
-        targets = torch.load(target_path, map_location="cpu")
-    else:
-        target_trainer = Trainer(true_params=true_params, config=CONFIG)
-        targets = target_trainer.v_targets.detach().cpu()
-        torch.save(targets, target_path)
+    if not target_path.exists():
+        raise FileNotFoundError(
+            f"Stage A targets not found: {target_path}. Run run_stage_a_screening.py first."
+        )
+    targets = torch.load(target_path, map_location="cpu")
 
     for row in initializations.itertuples(index=False):
         run_id = int(row.init_id)
@@ -79,8 +76,8 @@ def run_set(set_id, resume=True):
                                   "seed": seed})
         })
         try:
-            trainer = Trainer(true_params=true_params, init_params=init_params,
-                              targets=targets, config=CONFIG, event_callback=record)
+            trainer = Trainer(init_params=init_params, targets=targets,
+                              config=CONFIG, event_callback=record)
             trainer.train()
             p = trainer.gen.params_tensor()
             append_record(history, {
