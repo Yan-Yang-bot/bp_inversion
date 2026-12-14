@@ -119,7 +119,7 @@ def run(args):
         params = {key: float(row[key]) for key in ("Du", "Dv", "F", "k")}
         set_dir = ROOT / f"set_{set_id:03d}"
         set_dir.mkdir(parents=True, exist_ok=True)
-        result_path = set_dir / "stage_a_targets.pt"
+        result_path = set_dir / "targets.pt"
 
         command = [
             sys.executable, str(SIMULATOR), "1",
@@ -145,7 +145,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--n-initial-conditions", type=int, default=16)
+    parser.add_argument("--n-initial-conditions", type=int, default=512)
     parser.add_argument("--height", type=int, default=128)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--dt", type=float, default=1.0)
