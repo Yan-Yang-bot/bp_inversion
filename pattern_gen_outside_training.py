@@ -108,11 +108,11 @@ if __name__ == "__main__":
             raise ValueError("Specify all four parameters: --Du --Dv --F --k")
         else:
             target_params = params[3]
-        v_batch, converged, nstep = RDGenerator.generate_gray_scott_target_batch(
-            u, v, dt=task1_args.dt, params=target_params, device=device,
-            tol=task1_args.tol, max_steps=task1_args.max_steps, return_status=True
-        )
         if task1_args.save_targets:
+            v_batch, converged, nstep = RDGenerator.generate_gray_scott_target_batch(
+                u, v, dt=task1_args.dt, params=target_params, device=device,
+                tol=task1_args.tol, max_steps=task1_args.max_steps, return_status=True
+            )
             task1_args.output.parent.mkdir(parents=True, exist_ok=True)
             torch.save({
                 "targets": v_batch.detach().cpu(),
@@ -123,6 +123,12 @@ if __name__ == "__main__":
                 "seed": task1_args.seed,
             }, task1_args.output)
             print(f"Saved {len(v_batch)} targets and convergence metadata to {task1_args.output}")
+        else:
+            # Preserve the original interactive behavior when saving is not requested.
+            v_batch = RDGenerator.generate_gray_scott_target_batch(
+                u, v, dt=task1_args.dt, params=target_params, device=device,
+                tol=task1_args.tol, max_steps=task1_args.max_steps
+            )
     elif task == 'test training forward':
         gen = RDGenerator()
         v_batch, overflow = gen.simulate_to_steady_trunc_bptt(u, v, device=device)[1:3]
