@@ -102,7 +102,7 @@ class Trainer:
 
     def train(self):
 
-        def step_and_trial(idx, shrink=True, attempt_number=None):
+        def step_and_trial(idx, shrink=True):
             """
             Restore the starting point of all trials of this iteration,
             shrink or amplify learning rate,
@@ -146,7 +146,7 @@ class Trainer:
                 p_trial = self.gen.params_tensor()
                 self.event_callback({
                     "record_type": "optimization_trial", "iteration": it,
-                    "attempt": attempt_number,
+                    "attempt": f"shrink_{idx}" if shrink else f"expand_{idx}",
                     "lr": self.opt.param_groups[0]["lr"],
                     "Du": float(p_trial.Du.detach().cpu()), "Dv": float(p_trial.Dv.detach().cpu()),
                     "F": float(p_trial.F.detach().cpu()), "k": float(p_trial.k.detach().cpu()),
@@ -213,16 +213,13 @@ class Trainer:
 
                     print("\33[31mlr trials:\33[0m")
                     self.lrs_trial = self.lrs0
-                    attempt_number = 0
                     for i in range(self.max_tries):
-                        attempt_number += 1
-                        if step_and_trial(i, attempt_number=attempt_number):
+                        if step_and_trial(i):
                             break
                     else:
                         self.lrs_trial = self.lrs0
                         for i in range(self.max_tries):
-                            attempt_number += 1
-                            if step_and_trial(i, shrink=False, attempt_number=attempt_number):
+                            if step_and_trial(i, shrink=False):
                                 break
                         else:
                             raise ValueError("All lrs failed with NaN.")
