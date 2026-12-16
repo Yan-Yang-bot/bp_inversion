@@ -22,7 +22,6 @@ def load_lr(opt, lrs):
 class Trainer:
     def __init__(self, true_params=None, init_params=None, targets=None, config=None, event_callback=None):
         self.event_callback = event_callback
-        self.current_iteration = 0
         self.set_default_hyperparams()
         if config:
             for key, value in config.items():
@@ -103,7 +102,7 @@ class Trainer:
 
     def train(self):
 
-        def step_and_trial(idx, shrink=True):
+        def step_and_trial(idx, shrink=True, attempt_number=None):
             """
             Restore the starting point of all trials of this iteration,
             shrink or amplify learning rate,
@@ -143,6 +142,21 @@ class Trainer:
                  and v_t_pred.max() <= 1 and \
                  torch.isfinite(ps_t_pred).all().item() and \
                  torch.isfinite(loss_check).item()
+            if self.event_callback:
+                p_trial = self.gen.params_tensor()
+                self.event_callback({
+                    "record_type": "optimization_trial", "iteration": it,
+                    "attempt": attempt_number,
+                    "lr": self.opt.param_groups[0]["lr"],
+                    "Du": float(p_trial.Du.detach().cpu()), "Dv": float(p_trial.Dv.detach().cpu()),
+                    "F": float(p_trial.F.detach().cpu()), "k": float(p_trial.k.detach().cpu()),
+                    "forward_steps": t_steps_taken, "overflow": bool(overflow),
+                    "finite_state": bool(torch.isfinite(v_t_pred).all().item()),
+                    "in_range": bool((v_t_pred.min() >= 0).item() and (v_t_pred.max() <= 1).item()),
+                    "finite_spectrum": bool(torch.isfinite(ps_t_pred).all().item()),
+                    "finite_loss": bool(torch.isfinite(loss_check).item()),
+                    "trial_accepted": bool(ok), "loss": float(loss_check.detach().cpu())
+                })
             print(f"Trial forward done. Real forward will take {t_steps_taken} (maximum {self.max_steps}) "
                   f"steps without grad + {self.unroll_K} steps with grad to converge.")
             print("All finite and in [0,1]?", ok)
@@ -158,7 +172,6 @@ class Trainer:
         print("\33[31mStart training...\33[0m")
 
         for it in trange(self.train_steps+1, desc="Training iters", leave=True):
-            self.current_iteration = it
             try:
                 with torch.no_grad():
                     # These things, a batch of initial state (u, v), sampled batch (same size) of target v and their
@@ -200,13 +213,16 @@ class Trainer:
 
                     print("\33[31mlr trials:\33[0m")
                     self.lrs_trial = self.lrs0
+                    attempt_number = 0
                     for i in range(self.max_tries):
-                        if step_and_trial(i):
+                        attempt_number += 1
+                        if step_and_trial(i, attempt_number=attempt_number):
                             break
                     else:
                         self.lrs_trial = self.lrs0
                         for i in range(self.max_tries):
-                            if step_and_trial(i, shrink=False):
+                            attempt_number += 1
+                            if step_and_trial(i, shrink=False, attempt_number=attempt_number):
                                 break
                         else:
                             raise ValueError("All lrs failed with NaN.")
@@ -233,7 +249,6 @@ class Trainer:
                     p_now = self.gen.params_tensor()
                     self.event_callback({
                         "record_type": "optimization_step", "iteration": it,
-                        "attempt": 0, "trial_mode": "accepted_forward",
                         "lr": self.opt.param_groups[0]["lr"],
                         "Du": float(p_now.Du.detach().cpu()), "Dv": float(p_now.Dv.detach().cpu()),
                         "F": float(p_now.F.detach().cpu()), "k": float(p_now.k.detach().cpu()),
@@ -242,7 +257,7 @@ class Trainer:
                         "in_range": bool((v_pred.min() >= 0).item() and (v_pred.max() <= 1).item()),
                         "finite_spectrum": bool(torch.isfinite(energy).all().item()),
                         "finite_loss": bool(torch.isfinite(self.loss).item()),
-                        "trial_accepted": True, "loss": float(self.loss.detach().cpu())
+                        "loss": float(self.loss.detach().cpu())
                     })
                 if self.loss_stop_threshold is not None and self.loss.item() <= self.loss_stop_threshold:
                     print(f"Stopping: loss {self.loss.item():.6g} <= threshold {self.loss_stop_threshold:.6g}")
