@@ -71,10 +71,12 @@ def run_set(set_id, gt_params, resume=True):
 
         def record(event):
             record_type = event.pop("record_type")
-            event["initial_parameters"] = {
-                "Du": float(init_params.Du), "Dv": float(init_params.Dv),
-                "F": float(init_params.F), "k": float(init_params.k),
-            }
+            event.update({
+                "initial_Du": float(init_params.Du),
+                "initial_Dv": float(init_params.Dv),
+                "initial_F": float(init_params.F),
+                "initial_k": float(init_params.k),
+            })
             append_record(history, record_type, run_id, event)
 
         try:
@@ -82,7 +84,7 @@ def run_set(set_id, gt_params, resume=True):
                               config=CONFIG, event_callback=record)
             trainer.train()
         except KeyboardInterrupt:
-            append_record(history, "run_end", run_id, "interrupted")
+            append_record(history, "run_end", run_id, {"detail": "interrupted"})
             raise
         except Exception:
             print(f"Run {run_id} failed:")
