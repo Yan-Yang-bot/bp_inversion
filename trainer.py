@@ -20,8 +20,11 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self, true_params=None, init_params=None, targets=None, config=None, event_callback=None):
+    def __init__(self, true_params=None, init_params=None, targets=None, config=None,
+                 event_callback=None, records=None, append_records_callback=None):
         self.event_callback = event_callback
+        self.records = records if records is not None else []
+        self.append_records_callback = append_records_callback
         self.set_default_hyperparams()
         if config:
             for key, value in config.items():
@@ -100,7 +103,7 @@ class Trainer:
 
         return v_targets
 
-    def train(self):
+    def train(self, start_iteration=0):
 
         def step_and_trial(idx, shrink=True):
             """
@@ -171,7 +174,21 @@ class Trainer:
 
         print("\33[31mStart training...\33[0m")
 
-        for it in trange(self.train_steps+1, desc="Training iters", leave=True):
+        if self.event_callback and start_iteration == 0:
+            self.event_callback({
+                "record_type": "run_start",
+                "details": {
+                    "ground_truth": self.true_params.__dict__,
+                    "initial_parameters": {
+                        "Du": float(self.gen.params_tensor().Du.detach().cpu()),
+                        "Dv": float(self.gen.params_tensor().Dv.detach().cpu()),
+                        "F": float(self.gen.params_tensor().F.detach().cpu()),
+                        "k": float(self.gen.params_tensor().k.detach().cpu()),
+                    },
+                },
+            })
+
+        for it in trange(start_iteration, self.train_steps+1, desc="Training iters", leave=True):
             try:
                 with torch.no_grad():
                     # These things, a batch of initial state (u, v), sampled batch (same size) of target v and their
@@ -184,13 +201,13 @@ class Trainer:
                 # forward, and make the real forward afterward.
                 # This necessitates the skipping of the first backprop as there is no loss at this time.
                 if self.loss is not None:
-                    # ---------- safe step ----------
-                    # 1) get the base gradients (for later linear search of lr)
                     self.opt.zero_grad(set_to_none=True)
                     self.loss.backward()
-                    # 2) backup things before repeated trials (because they require param resets)
-                    self.opt_state0 = copy.deepcopy(self.opt.state_dict())
-                    self.gen.backup_params()
+
+                self.opt_state0 = copy.deepcopy(self.opt.state_dict())
+                self.gen.backup_params()
+
+                if self.loss is not None:
                     if debug_freq(it, print_more=1):
                         '''
                         Information Output Block
@@ -256,10 +273,12 @@ class Trainer:
                         "finite_loss": bool(torch.isfinite(self.loss).item()),
                         "loss": float(self.loss.detach().cpu())
                     })
-                if self.loss_stop_threshold is not None and self.loss.item() <= self.loss_stop_threshold:
+                stop_training = (
+                    self.loss_stop_threshold is not None
+                    and self.loss.item() <= self.loss_stop_threshold
+                )
+                if stop_training:
                     print(f"Stopping: loss {self.loss.item():.6g} <= threshold {self.loss_stop_threshold:.6g}")
-                    done = True
-                    break
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
                 print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
@@ -286,9 +305,36 @@ class Trainer:
             except KeyboardInterrupt:
                 done = False
                 break
+
+            if self.append_records_callback:
+                self.append_records_callback(self.records)
+                self.records.clear()
+
+            if stop_training:
+                done = True
+                break
             
         else:
             done = True
+
+        if self.event_callback:
+            if done:
+                final_params = self.gen.params_tensor()
+                self.event_callback({
+                    "record_type": "run_end",
+                    "details": {
+                        "Du": float(final_params.Du.detach().cpu()),
+                        "Dv": float(final_params.Dv.detach().cpu()),
+                        "F": float(final_params.F.detach().cpu()),
+                        "k": float(final_params.k.detach().cpu()),
+                    },
+                })
+            else:
+                self.event_callback({
+                    "record_type": "run_end",
+                    "details": "interrupted",
+                })
+
         with torch.no_grad():
             '''
             Information Output Block
