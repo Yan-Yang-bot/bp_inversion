@@ -20,9 +20,9 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self, true_params=None, init_params=None, targets=None, config=None,
-                 event_callback=None, records=None, append_records_callback=None):
-        self.event_callback = event_callback
+    def __init__(self, init_params=None, targets=None, config=None,
+                 run_id=0, records=None, append_records_callback=None):
+        self.run_id = run_id
         self.records = records if records is not None else []
         self.append_records_callback = append_records_callback
         self.set_default_hyperparams()
@@ -31,8 +31,6 @@ class Trainer:
                 if not hasattr(self, key):
                     raise ValueError(f"Unknown Trainer configuration key: {key}")
                 setattr(self, key, value)
-        if true_params is not None:
-            self.true_params = true_params
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         # Keep the original no-argument Trainer behavior unchanged.
         self.gen = (RDGenerator(params=init_params) if init_params is not None else RDGenerator()).to(self.device)
@@ -68,18 +66,18 @@ class Trainer:
         self.H = 128
         self.W = 128
         self.target_tol = 1e-4
-        self.true_params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
     def make_targets(self, targets=None):
         if targets is not None:
             print("Using supplied target patterns.")
             return targets.to(self.device)
 
+        true_params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
         param_tag = (
-            f"Du{self.true_params.Du}_"
-            f"Dv{self.true_params.Dv}_"
-            f"F{self.true_params.F}_"
-            f"k{self.true_params.k}_"
+            f"Du{true_params.Du}_"
+            f"Dv{true_params.Dv}_"
+            f"F{true_params.F}_"
+            f"k{true_params.k}_"
             f"HW{self.H}x{self.W}_"
             f"B{self.B_targets}"
         )
@@ -90,12 +88,12 @@ class Trainer:
             v_targets = torch.load(target_pt_path, map_location=self.device)
         
         else:
-            print(f"Generating target patterns using: {self.true_params}.")
+            print(f"Generating target patterns using: {true_params}.")
             u_t0, v_t0 = init_state_batch(self.B_targets, self.H, self.W, device=self.device)
             print(f"Initial status obtained for a batch of {self.B_targets}, iterating...")
             v_targets = RDGenerator.generate_gray_scott_target_batch(
                 u=u_t0, v=v_t0, dt=self.dt,
-                params=self.true_params, device=self.device,
+                params=true_params, device=self.device,
                 max_steps=self.max_steps, tol=self.target_tol, return_uv=False
             ).detach()  # [B_targets,1,H,W]
             torch.save(v_targets.cpu(), target_pt_path)
@@ -145,10 +143,11 @@ class Trainer:
                  and v_t_pred.max() <= 1 and \
                  torch.isfinite(ps_t_pred).all().item() and \
                  torch.isfinite(loss_check).item()
-            if self.event_callback:
-                p_trial = self.gen.params_tensor()
-                self.event_callback({
-                    "record_type": "optimization_trial", "iteration": it,
+            p_trial = self.gen.params_tensor()
+            self.records.append({
+                    "record_type": "optimization_trial",
+                    "run_id": self.run_id,
+                    "details": {"iteration": it,
                     "attempt": f"shrink_{idx}" if shrink else f"expand_{idx}",
                     "lr": self.opt.param_groups[0]["lr"],
                     "Du": float(p_trial.Du.detach().cpu()), "Dv": float(p_trial.Dv.detach().cpu()),
@@ -159,6 +158,7 @@ class Trainer:
                     "finite_spectrum": bool(torch.isfinite(ps_t_pred).all().item()),
                     "finite_loss": bool(torch.isfinite(loss_check).item()),
                     "trial_accepted": bool(ok), "loss": float(loss_check.detach().cpu())
+                    }
                 })
             print(f"Trial forward done. Real forward will take {t_steps_taken} (maximum {self.max_steps}) "
                   f"steps without grad + {self.unroll_K} steps with grad to converge.")
@@ -174,17 +174,16 @@ class Trainer:
 
         print("\33[31mStart training...\33[0m")
 
-        if self.event_callback and start_iteration == 0:
-            self.event_callback({
+        if start_iteration == 0:
+            params = self.gen.params_tensor()
+            self.records.append({
                 "record_type": "run_start",
+                "run_id": self.run_id,
                 "details": {
-                    "ground_truth": self.true_params.__dict__,
-                    "initial_parameters": {
-                        "Du": float(self.gen.params_tensor().Du.detach().cpu()),
-                        "Dv": float(self.gen.params_tensor().Dv.detach().cpu()),
-                        "F": float(self.gen.params_tensor().F.detach().cpu()),
-                        "k": float(self.gen.params_tensor().k.detach().cpu()),
-                    },
+                    "Du": float(params.Du.detach().cpu()),
+                    "Dv": float(params.Dv.detach().cpu()),
+                    "F": float(params.F.detach().cpu()),
+                    "k": float(params.k.detach().cpu()),
                 },
             })
 
@@ -203,9 +202,8 @@ class Trainer:
                 if self.loss is not None:
                     self.opt.zero_grad(set_to_none=True)
                     self.loss.backward()
-
-                self.opt_state0 = copy.deepcopy(self.opt.state_dict())
-                self.gen.backup_params()
+                    self.opt_state0 = copy.deepcopy(self.opt.state_dict())
+                    self.gen.backup_params()
 
                 if self.loss is not None:
                     if debug_freq(it, print_more=1):
@@ -259,10 +257,11 @@ class Trainer:
                 assert not overflow
 
                 energy, ps_mean, _, self.loss = ps_2d_loss(v_t_target, v_pred)   # [B,H,W]
-                if self.event_callback:
-                    p_now = self.gen.params_tensor()
-                    self.event_callback({
-                        "record_type": "optimization_step", "iteration": it,
+                p_now = self.gen.params_tensor()
+                self.records.append({
+                        "record_type": "optimization_step",
+                        "run_id": self.run_id,
+                        "details": {"iteration": it,
                         "lr": self.opt.param_groups[0]["lr"],
                         "Du": float(p_now.Du.detach().cpu()), "Dv": float(p_now.Dv.detach().cpu()),
                         "F": float(p_now.F.detach().cpu()), "k": float(p_now.k.detach().cpu()),
@@ -272,6 +271,7 @@ class Trainer:
                         "finite_spectrum": bool(torch.isfinite(energy).all().item()),
                         "finite_loss": bool(torch.isfinite(self.loss).item()),
                         "loss": float(self.loss.detach().cpu())
+                        }
                     })
                 stop_training = (
                     self.loss_stop_threshold is not None
@@ -317,23 +317,25 @@ class Trainer:
         else:
             done = True
 
-        if self.event_callback:
-            if done:
-                final_params = self.gen.params_tensor()
-                self.event_callback({
-                    "record_type": "run_end",
-                    "details": {
-                        "Du": float(final_params.Du.detach().cpu()),
-                        "Dv": float(final_params.Dv.detach().cpu()),
-                        "F": float(final_params.F.detach().cpu()),
-                        "k": float(final_params.k.detach().cpu()),
-                    },
-                })
-            else:
-                self.event_callback({
-                    "record_type": "run_end",
-                    "details": "interrupted",
-                })
+        if done:
+            final_params = self.gen.params_tensor()
+            run_end_details = {
+                "Du": float(final_params.Du.detach().cpu()),
+                "Dv": float(final_params.Dv.detach().cpu()),
+                "F": float(final_params.F.detach().cpu()),
+                "k": float(final_params.k.detach().cpu()),
+            }
+        else:
+            run_end_details = "interrupted"
+
+        self.records.append({
+            "record_type": "run_end",
+            "run_id": self.run_id,
+            "details": run_end_details,
+        })
+        if self.append_records_callback:
+            self.append_records_callback(self.records)
+            self.records.clear()
 
         with torch.no_grad():
             '''

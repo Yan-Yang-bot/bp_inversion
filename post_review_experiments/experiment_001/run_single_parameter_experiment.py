@@ -105,9 +105,28 @@ def delete_last_csv_record(path, row_start):
 
 
 def recover_history(history):
-    """Remove the last forward and its trials, then rerun that same iteration."""
-    while True:
-        result = read_last_csv_record(history)
+    """Discard the unfinished forward/trial group and rerun its iteration."""
+    result = read_last_csv_record(history)
+    if result is None:
+        return 0, 0, None
+
+    row_start, record = result
+    record_type = record["record_type"]
+    run_id = record["run_id"]
+
+    if record_type == "run_end":
+        return run_id + 1, 0, None
+
+    # A trailing group of trials belongs to the previous optimization step.
+    # Remove the whole group, then process that preceding step/run_start.
+    if record_type == "optimization_trial":
+        while result is not None:
+            row_start, record = result
+            if record["record_type"] != "optimization_trial":
+                break
+            delete_last_csv_record(history, row_start)
+            result = read_last_csv_record(history)
+
         if result is None:
             return 0, 0, None
 
@@ -115,44 +134,42 @@ def recover_history(history):
         record_type = record["record_type"]
         run_id = record["run_id"]
 
-        if record_type == "optimization_trial":
-            delete_last_csv_record(history, row_start)
-            continue
-        if record_type == "run_end":
-            return run_id + 1, 0, None
-        if record_type == "run_start":
-            delete_last_csv_record(history, row_start)
-            return run_id, 0, None
-        if record_type == "optimization_step":
-            try:
-                details = json.loads(record["details_json"])
-                if not isinstance(details, dict):
-                    raise ValueError("Optimization-step details must be a JSON object.")
-                iteration = details["iteration"]
-                if not isinstance(iteration, int) or isinstance(iteration, bool):
-                    raise ValueError("Iteration must be an integer.")
-                for name in ("Du", "Dv", "F", "k"):
-                    float(details[name])
-            except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-                raise RuntimeError("The last optimization_step has invalid details.") from exc
+    if record_type == "run_start":
+        delete_last_csv_record(history, row_start)
+        return run_id, 0, None
 
-            delete_last_csv_record(history, row_start)
-            while True:
-                previous = read_last_csv_record(history)
-                if previous is None:
-                    break
-                previous_start, previous_record = previous
-                if previous_record["record_type"] == "optimization_trial":
-                    delete_last_csv_record(history, previous_start)
-                    continue
-                if previous_record["record_type"] == "run_start" and previous_record["run_id"] == run_id:
-                    delete_last_csv_record(history, previous_start)
-                break
-            return run_id, iteration, details
-        raise RuntimeError(f"Unexpected record_type in CSV history: {record_type!r}")
+    if record_type == "optimization_step":
+        try:
+            details = json.loads(record["details_json"])
+            if not isinstance(details, dict):
+                raise ValueError("Optimization-step details must be a JSON object.")
+            iteration = details["iteration"]
+            if not isinstance(iteration, int) or isinstance(iteration, bool):
+                raise ValueError("Iteration must be an integer.")
+            for name in ("Du", "Dv", "F", "k"):
+                float(details[name])
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            raise RuntimeError("The last optimization_step has invalid details.") from exc
+
+        delete_last_csv_record(history, row_start)
+
+        # If this was iteration 0, run_start must be recreated by Trainer.
+        previous = read_last_csv_record(history)
+        if previous is not None:
+            previous_start, previous_record = previous
+            if (
+                previous_record["record_type"] == "run_start"
+                and previous_record["run_id"] == run_id
+            ):
+                delete_last_csv_record(history, previous_start)
+
+        return run_id, iteration, details
+
+    raise RuntimeError(f"Unexpected record_type in CSV history: {record_type!r}")
 
 
-def run_set(set_id, gt_params, resume=True):
+
+def run_set(set_id, resume=True):
     set_dir = ROOT / f"set_{set_id:03d}"
     inits_path = set_dir / "initial_parameters.csv"
     if not inits_path.exists():
@@ -190,29 +207,19 @@ def run_set(set_id, gt_params, resume=True):
 
         records = []
 
-        def record(event):
-            event_data = dict(event)
-            record_type = event_data.pop("record_type")
-            if "details" in event_data:
-                details = event_data.pop("details")
-            else:
-                details = event_data
-                if isinstance(details, dict):
-                    details.update({
-                        "initial_Du": float(row.Du), "initial_Dv": float(row.Dv),
-                        "initial_F": float(row.F), "initial_k": float(row.k),
-                    })
-            records.append({"record_type": record_type, "run_id": run_id, "details": details})
-
         trainer = Trainer(
-            true_params=gt_params, init_params=init_params, targets=targets, config=CONFIG,
-            event_callback=record, records=records,
+            init_params=init_params, targets=targets, config=CONFIG,
+            run_id=run_id, records=records,
             append_records_callback=partial(append_records, history),
         )
         try:
             trainer.train(start_iteration=run_start_iteration)
         except Exception:
-            record({"record_type": "run_end", "details": traceback.format_exc()})
+            records.append({
+                "record_type": "run_end",
+                "run_id": run_id,
+                "details": traceback.format_exc(),
+            })
             append_records(history, records)
             records.clear()
             print(f"Run {run_id} failed:")
@@ -227,8 +234,4 @@ if __name__ == "__main__":
     parser.add_argument("--set-id", type=int, required=True)
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args()
-    parameter_sets = pd.read_csv(ROOT / "gt_param_sets.csv").set_index("set_id")
-    row = parameter_sets.loc[args.set_id]
-    gt_params = GSParams(Du=float(row.Du), Dv=float(row.Dv),
-                         F=float(row.F), k=float(row.k))
-    run_set(args.set_id, gt_params, resume=not args.no_resume)
+    run_set(args.set_id, resume=not args.no_resume)
