@@ -317,22 +317,6 @@ class Trainer:
         else:
             done = True
 
-        if done:
-            final_params = self.gen.params_tensor()
-            run_end_details = {
-                "Du": float(final_params.Du.detach().cpu()),
-                "Dv": float(final_params.Dv.detach().cpu()),
-                "F": float(final_params.F.detach().cpu()),
-                "k": float(final_params.k.detach().cpu()),
-            }
-        else:
-            run_end_details = "interrupted"
-
-        self.records.append({
-            "record_type": "run_end",
-            "run_id": self.run_id,
-            "details": run_end_details,
-        })
         if self.append_records_callback:
             self.append_records_callback(self.records)
             self.records.clear()
@@ -351,6 +335,8 @@ class Trainer:
             print(f"To restore training, use parameters "
                   f"log_Du={self.gen.log_Du.item()}, log_Dv={self.gen.log_Dv.item()},"
                   f"raw_F={self.gen.raw_F.item()}, raw_k={self.gen.raw_k.item()}.")
+
+        return done
 
     def test(self):
         pass

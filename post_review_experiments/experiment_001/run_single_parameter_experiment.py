@@ -213,21 +213,33 @@ def run_set(set_id, resume=True):
             append_records_callback=partial(append_records, history),
         )
         try:
-            trainer.train(start_iteration=run_start_iteration)
+            done = trainer.train(start_iteration=run_start_iteration)
         except Exception:
-            records.append({
+            append_records(history, [{
                 "record_type": "run_end",
                 "run_id": run_id,
                 "details": traceback.format_exc(),
-            })
-            append_records(history, records)
-            records.clear()
+            }])
             print(f"Run {run_id} failed:")
             traceback.print_exc()
             raise
 
-        append_records(history, records)
-        records.clear()
+        if done:
+            final_params = trainer.gen.params_tensor()
+            run_end_details = {
+                "Du": float(final_params.Du.detach().cpu()),
+                "Dv": float(final_params.Dv.detach().cpu()),
+                "F": float(final_params.F.detach().cpu()),
+                "k": float(final_params.k.detach().cpu()),
+            }
+        else:
+            run_end_details = "interrupted"
+
+        append_records(history, [{
+            "record_type": "run_end",
+            "run_id": run_id,
+            "details": run_end_details,
+        }])
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
