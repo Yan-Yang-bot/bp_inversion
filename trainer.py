@@ -20,11 +20,20 @@ def load_lr(opt, lrs):
 
 
 class Trainer:
-    def __init__(self):
+    def __init__(self, init_params=None, targets=None, config=None,
+                 run_id=0, records=None, append_records_callback=None):
+        self.run_id = run_id
+        self.records = records if records is not None else []
+        self.append_records_callback = append_records_callback
         self.set_default_hyperparams()
+        if config:
+            for key, value in config.items():
+                if not hasattr(self, key):
+                    raise ValueError(f"Unknown Trainer configuration key: {key}")
+                setattr(self, key, value)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        # self.gen = RDGenerator(GSParams(Du=0.1327, Dv=0.0710, F=0.0426, k=0.0661)).to(self.device)
-        self.gen = RDGenerator().to(self.device)
+        # Keep the original no-argument Trainer behavior unchanged.
+        self.gen = (RDGenerator(params=init_params) if init_params is not None else RDGenerator()).to(self.device)
         print("Initial parameters:", py_float64(self.gen.params_tensor()))
         self.loss = None
         self.opt_state0 = None
@@ -32,11 +41,12 @@ class Trainer:
         self.opt = torch.optim.SGD(self.gen.parameters(), lr=self.init_lr, momentum=0.0, weight_decay=self.weight_decay)
         self.lrs0 = [g["lr"] for g in self.opt.param_groups]
         self.lrs_trial = self.lrs0
-        self.v_targets = self.make_targets()
+        self.v_targets = self.make_targets(targets)
     
     def set_default_hyperparams(self):
         # training hyperparams
         self.train_steps = 4000
+        self.loss_stop_threshold = None
         self.alpha = 0.0
         self.grad_clip = None
         self.batch_sim = 8
@@ -56,14 +66,18 @@ class Trainer:
         self.H = 128
         self.W = 128
         self.target_tol = 1e-4
-        self.true_params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
-    def make_targets(self):
+    def make_targets(self, targets=None):
+        if targets is not None:
+            print("Using supplied target patterns.")
+            return targets.to(self.device)
+
+        true_params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
         param_tag = (
-            f"Du{self.true_params.Du}_"
-            f"Dv{self.true_params.Dv}_"
-            f"F{self.true_params.F}_"
-            f"k{self.true_params.k}_"
+            f"Du{true_params.Du}_"
+            f"Dv{true_params.Dv}_"
+            f"F{true_params.F}_"
+            f"k{true_params.k}_"
             f"HW{self.H}x{self.W}_"
             f"B{self.B_targets}"
         )
@@ -74,12 +88,12 @@ class Trainer:
             v_targets = torch.load(target_pt_path, map_location=self.device)
         
         else:
-            print(f"Generating target patterns using: {self.true_params}.")
+            print(f"Generating target patterns using: {true_params}.")
             u_t0, v_t0 = init_state_batch(self.B_targets, self.H, self.W, device=self.device)
             print(f"Initial status obtained for a batch of {self.B_targets}, iterating...")
             v_targets = RDGenerator.generate_gray_scott_target_batch(
                 u=u_t0, v=v_t0, dt=self.dt,
-                params=self.true_params, device=self.device,
+                params=true_params, device=self.device,
                 max_steps=self.max_steps, tol=self.target_tol, return_uv=False
             ).detach()  # [B_targets,1,H,W]
             torch.save(v_targets.cpu(), target_pt_path)
@@ -87,7 +101,7 @@ class Trainer:
 
         return v_targets
 
-    def train(self):
+    def train(self, start_iteration=0):
 
         def step_and_trial(idx, shrink=True):
             """
@@ -129,6 +143,23 @@ class Trainer:
                  and v_t_pred.max() <= 1 and \
                  torch.isfinite(ps_t_pred).all().item() and \
                  torch.isfinite(loss_check).item()
+            p_trial = self.gen.params_tensor()
+            self.records.append({
+                    "record_type": "optimization_trial",
+                    "run_id": self.run_id,
+                    "details": {"iteration": it,
+                    "attempt": f"shrink_{idx}" if shrink else f"expand_{idx}",
+                    "lr": self.opt.param_groups[0]["lr"],
+                    "Du": float(p_trial.Du.detach().cpu()), "Dv": float(p_trial.Dv.detach().cpu()),
+                    "F": float(p_trial.F.detach().cpu()), "k": float(p_trial.k.detach().cpu()),
+                    "forward_steps": t_steps_taken, "overflow": bool(overflow),
+                    "finite_state": bool(torch.isfinite(v_t_pred).all().item()),
+                    "in_range": bool((v_t_pred.min() >= 0).item() and (v_t_pred.max() <= 1).item()),
+                    "finite_spectrum": bool(torch.isfinite(ps_t_pred).all().item()),
+                    "finite_loss": bool(torch.isfinite(loss_check).item()),
+                    "trial_accepted": bool(ok), "loss": float(loss_check.detach().cpu())
+                    }
+                })
             print(f"Trial forward done. Real forward will take {t_steps_taken} (maximum {self.max_steps}) "
                   f"steps without grad + {self.unroll_K} steps with grad to converge.")
             print("All finite and in [0,1]?", ok)
@@ -143,7 +174,20 @@ class Trainer:
 
         print("\33[31mStart training...\33[0m")
 
-        for it in trange(self.train_steps+1, desc="Training iters", leave=True):
+        if start_iteration == 0:
+            params = self.gen.params_tensor()
+            self.records.append({
+                "record_type": "run_start",
+                "run_id": self.run_id,
+                "details": {
+                    "Du": float(params.Du.detach().cpu()),
+                    "Dv": float(params.Dv.detach().cpu()),
+                    "F": float(params.F.detach().cpu()),
+                    "k": float(params.k.detach().cpu()),
+                },
+            })
+
+        for it in trange(start_iteration, self.train_steps+1, desc="Training iters", leave=True):
             try:
                 with torch.no_grad():
                     # These things, a batch of initial state (u, v), sampled batch (same size) of target v and their
@@ -156,13 +200,12 @@ class Trainer:
                 # forward, and make the real forward afterward.
                 # This necessitates the skipping of the first backprop as there is no loss at this time.
                 if self.loss is not None:
-                    # ---------- safe step ----------
-                    # 1) get the base gradients (for later linear search of lr)
                     self.opt.zero_grad(set_to_none=True)
                     self.loss.backward()
-                    # 2) backup things before repeated trials (because they require param resets)
                     self.opt_state0 = copy.deepcopy(self.opt.state_dict())
                     self.gen.backup_params()
+
+                if self.loss is not None:
                     if debug_freq(it, print_more=1):
                         '''
                         Information Output Block
@@ -214,6 +257,28 @@ class Trainer:
                 assert not overflow
 
                 energy, ps_mean, _, self.loss = ps_2d_loss(v_t_target, v_pred)   # [B,H,W]
+                p_now = self.gen.params_tensor()
+                self.records.append({
+                        "record_type": "optimization_step",
+                        "run_id": self.run_id,
+                        "details": {"iteration": it,
+                        "lr": self.opt.param_groups[0]["lr"],
+                        "Du": float(p_now.Du.detach().cpu()), "Dv": float(p_now.Dv.detach().cpu()),
+                        "F": float(p_now.F.detach().cpu()), "k": float(p_now.k.detach().cpu()),
+                        "forward_steps": steps_taken, "overflow": bool(overflow),
+                        "finite_state": bool(torch.isfinite(v_pred).all().item()),
+                        "in_range": bool((v_pred.min() >= 0).item() and (v_pred.max() <= 1).item()),
+                        "finite_spectrum": bool(torch.isfinite(energy).all().item()),
+                        "finite_loss": bool(torch.isfinite(self.loss).item()),
+                        "loss": float(self.loss.detach().cpu())
+                        }
+                    })
+                stop_training = (
+                    self.loss_stop_threshold is not None
+                    and self.loss.item() <= self.loss_stop_threshold
+                )
+                if stop_training:
+                    print(f"Stopping: loss {self.loss.item():.6g} <= threshold {self.loss_stop_threshold:.6g}")
 
                 # self.loss = (1 - self.alpha) * loss_ps + self.alpha * ((v_pred - v_t_target) ** 2).mean()
                 print("real run steps taken:", steps_taken, f" + {self.unroll_K}")
@@ -240,9 +305,22 @@ class Trainer:
             except KeyboardInterrupt:
                 done = False
                 break
+
+            if self.append_records_callback:
+                self.append_records_callback(self.records)
+                self.records.clear()
+
+            if stop_training:
+                done = True
+                break
             
         else:
             done = True
+
+        if self.append_records_callback:
+            self.append_records_callback(self.records)
+            self.records.clear()
+
         with torch.no_grad():
             '''
             Information Output Block
@@ -257,6 +335,8 @@ class Trainer:
             print(f"To restore training, use parameters "
                   f"log_Du={self.gen.log_Du.item()}, log_Dv={self.gen.log_Dv.item()},"
                   f"raw_F={self.gen.raw_F.item()}, raw_k={self.gen.raw_k.item()}.")
+
+        return done
 
     def test(self):
         pass

@@ -10,6 +10,9 @@ import matplotlib.pyplot as plt
 
 import sys
 import copy
+import argparse
+import csv
+from pathlib import Path
 
 
 def print_usage_and_exit():
@@ -36,6 +39,16 @@ except ValueError:
 
 if task_id not in (1, 2, 3, 4, 5):
     print_usage_and_exit()
+
+task1_args = None
+if task_id == 1:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--Du", type=float, default=None)
+    parser.add_argument("--Dv", type=float, default=None)
+    parser.add_argument("--F", type=float, default=None)
+    parser.add_argument("--k", type=float, default=None)
+    parser.add_argument("--save-targets", type=Path, default=None)
+    task1_args = parser.parse_args(sys.argv[2:])
 
 if task_id == 3:
     target_pt_path = sys.argv[2]
@@ -72,10 +85,33 @@ if __name__ == "__main__":
     # params = GSParams(Du=0.16, Dv=0.08, F=0.035, k=0.065)
 
     print('Generating initial batch...')
-    u, v = init_state_batch(B=4, H=128, W=128, device=device)
     if task == 'generate targets':
-        v_batch = RDGenerator.generate_gray_scott_target_batch(u, v, params=params[3], device=device, tol=1e-8,
-                                                               max_steps=50000)
+        if task1_args.save_targets is None:
+            # Original Task 1 behavior: four targets with the original parameter set.
+            u, v = init_state_batch(B=4, H=128, W=128, device=device)
+            v_batch = RDGenerator.generate_gray_scott_target_batch(
+                u, v, params=params[3], device=device, tol=1e-8, max_steps=50000
+            )
+        else:
+            values = (task1_args.Du, task1_args.Dv, task1_args.F, task1_args.k)
+            if any(value is None for value in values):
+                raise ValueError("Saving Stage A targets requires --Du, --Dv, --F, and --k.")
+            u, v = init_state_batch(B=512, H=128, W=128, device=device)
+            target_params = GSParams(Du=task1_args.Du, Dv=task1_args.Dv,
+                                     F=task1_args.F, k=task1_args.k)
+            v_batch, converged, _ = RDGenerator.generate_gray_scott_target_batch(
+                u, v, params=target_params, device=device,
+                tol=1e-8, max_steps=50000, return_status=True
+            )
+            output_path = task1_args.save_targets
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(v_batch.detach().cpu(), output_path)
+            status_path = output_path.with_name("stage_a_screening.csv")
+            with status_path.open("w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["sample_id", "converged"])
+                writer.writerows((i + 1, bool(value)) for i, value in enumerate(converged.cpu().tolist()))
+            print(f"Saved {len(v_batch)} targets to {output_path}; {int(converged.sum())}/{len(converged)} converged.")
     elif task == 'test training forward':
         gen = RDGenerator()
         v_batch, overflow = gen.simulate_to_steady_trunc_bptt(u, v, device=device)[1:3]

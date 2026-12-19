@@ -149,6 +149,7 @@ class RDGenerator(nn.Module):
         max_steps: int = 400000,
         tol: float = 1e-3,
         return_uv: bool = False,
+        return_status: bool = False,
     ):
         dev = torch.device(device)
         u = u.to(dev)
@@ -156,7 +157,7 @@ class RDGenerator(nn.Module):
         u, v, converged, nstep = RDGenerator._simulate_until_converged(
             u=u, v=v, p=params, dt=dt, tol=tol, max_steps=max_steps
         )
-        if not torch.all(converged):
+        if not torch.all(converged) and not return_status:
             answer = input(f"Your parameters {params} led to NaN/Inf "
                            f"or physically non-meaningful values (outside [0,1])."
                            "Ignore or abort? (I/A):")
@@ -165,6 +166,8 @@ class RDGenerator(nn.Module):
 
         print(f"Generation finished - maximum {nstep} steps.")
 
+        if return_status:
+            return v, converged, nstep
         if return_uv:
             return u, v
         return v  # [B,1,H,W]
