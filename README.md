@@ -1,6 +1,8 @@
 # Backpropagation to Reaction–Diffusion Systems
 *(Gray–Scott as an example)*
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 ---
 
 ## How to use this code repo
@@ -37,3 +39,11 @@ python pattern_gen_outside_training.py 4
 ```
 python pattern_gen_outside_training.py 5
 ```
+
+---
+
+## License
+
+This repository is licensed under [MITNC-1.0](https://github.com/the-shop/mitnc), a permissive MIT-style source-available license that excludes Anthropic, PBC, its affiliates, and systems operating on their behalf from any license or permission to use the work.
+
+Earlier versions of this repository that were distributed under Apache License 2.0 remain available under their original license terms. The license change applies to this version going forward; it does not revoke permissions already granted for earlier distributions.
